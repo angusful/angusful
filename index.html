@@ -1872,9 +1872,95 @@ function render(keepFocusId){
 }
 function go(view,page){
   state.view=view;state.page=page||null;state.countryMenuOpen=false;
+  state.detailId=null;state.lightbox=false;
   render();
   window.scrollTo({top:0});
+  navPush();
 }
+/* ---------- 階梯式導覽（History API）：上一頁逐層退回 ---------- */
+var navStack=[],navIndex=-1,navApplying=false;
+function navSnapshot(){
+  return {view:state.view,page:state.page,detailId:state.detailId,detailSide:state.detailSide,
+    lightbox:!!state.lightbox,tab:state.tab,search:state.search,country:state.country,
+    sort:state.sort,groupByCountry:state.groupByCountry,
+    regionsSearch:state.regionsSearch,erasSearch:state.erasSearch,issuersSearch:state.issuersSearch};
+}
+function navKey(s){return JSON.stringify(s);}
+function navHash(s){
+  try{return "#/n/"+btoa(unescape(encodeURIComponent(JSON.stringify(s)))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");}
+  catch(e){return location.pathname+location.search;}
+}
+function navFromHash(){
+  var m=/^#\/n\/([A-Za-z0-9\-_]+)$/.exec(location.hash||"");
+  if(!m) return null;
+  try{
+    var b=m[1].replace(/-/g,"+").replace(/_/g,"/");
+    while(b.length%4) b+="=";
+    return JSON.parse(decodeURIComponent(escape(atob(b))));
+  }catch(e){return null;}
+}
+function navApply(s){
+  if(!s||typeof s!=="object") s={view:"home",page:null,detailId:null,lightbox:false};
+  navApplying=true;
+  state.view=s.view||"home"; state.page=s.page||null;
+  state.detailId=(s.detailId==null?null:s.detailId);
+  state.detailSide=s.detailSide||"front"; state.lightbox=!!s.lightbox&&state.detailId!=null;
+  if(s.tab!=null)state.tab=s.tab;
+  if(s.search!=null)state.search=s.search;
+  if(s.country!=null)state.country=s.country;
+  if(s.sort!=null)state.sort=s.sort;
+  if(s.groupByCountry!=null)state.groupByCountry=s.groupByCountry;
+  if(s.regionsSearch!=null)state.regionsSearch=s.regionsSearch;
+  if(s.erasSearch!=null)state.erasSearch=s.erasSearch;
+  if(s.issuersSearch!=null)state.issuersSearch=s.issuersSearch;
+  state.countryMenuOpen=false;
+  if(state.lightbox) lbReset();
+  render();
+  if(!state.detailId) window.scrollTo({top:0});
+  navApplying=false;
+}
+function navPush(){
+  if(navApplying) return;
+  var s=navSnapshot();
+  if(navIndex>=0&&navKey(navStack[navIndex])===navKey(s)) return;
+  /* 站內「返回」按鈕若正好回到上一層，用 history.back()，下一頁仍可還原 */
+  if(navIndex>0&&navKey(navStack[navIndex-1])===navKey(s)){ history.back(); return; }
+  navStack=navStack.slice(0,navIndex+1); navStack.push(s); navIndex++;
+  try{history.pushState({nav:s,navIndex:navIndex},"",navHash(s));}catch(e){}
+}
+function navReplace(){
+  if(navApplying||navIndex<0) return;
+  var s=navSnapshot(); navStack[navIndex]=s;
+  try{history.replaceState({nav:s,navIndex:navIndex},"",navHash(s));}catch(e){}
+}
+/* 關閉詳情／放大檢視：若目前歷史層就是它，退一層即可（下一頁可還原） */
+function navCloseLayer(isLayer,fallback){
+  var cur=navIndex>=0?navStack[navIndex]:null;
+  if(cur&&isLayer(cur)&&navIndex>0){ history.back(); return true; }
+  fallback(); navReplace(); return false;
+}
+window.addEventListener("popstate",function(ev){
+  var s=(ev.state&&ev.state.nav)||navFromHash();
+  if(ev.state&&typeof ev.state.navIndex==="number"&&navStack[ev.state.navIndex]
+     &&navKey(navStack[ev.state.navIndex])===navKey(ev.state.nav)){
+    navIndex=ev.state.navIndex;
+  }else if(s){
+    /* 深連結／重新整理後的第一筆：以目前快照為準重建堆疊 */
+    var found=-1;
+    for(var i=0;i<navStack.length;i++) if(navKey(navStack[i])===navKey(s)) found=i;
+    if(found>=0) navIndex=found;
+    else { navStack=[s]; navIndex=0; }
+  }
+  navApply(s);
+});
+function navInit(){
+  var s=navFromHash();
+  if(s){ navApply(s); }
+  var cur=navSnapshot();
+  navStack=[cur]; navIndex=0;
+  try{history.replaceState({nav:cur,navIndex:0},"",navHash(cur));}catch(e){}
+}
+
 function classificationKeys(filtered,prefix){
   var keys=[];
   filtered.forEach(function(f){
@@ -1905,20 +1991,20 @@ document.addEventListener("click",function(ev){
     case "toggle-country-menu": state.countryMenuOpen=!state.countryMenuOpen; render(); break;
     case "pick-country": state.country=d.country; state.countryMenuOpen=false; render(); break;
     case "flip": state.flipped[d.id]=!state.flipped[d.id]; render(); break;
-    case "open-item": state.detailId=Number(d.id); state.detailSide="front"; state.lightbox=false; render(); break;
-    case "close-detail": state.detailId=null; state.lightbox=false; render(); break;
+    case "open-item": state.detailId=Number(d.id); state.detailSide="front"; state.lightbox=false; render(); navPush(); break;
+    case "close-detail": navCloseLayer(function(s){return s.detailId!=null&&!s.lightbox;},function(){state.detailId=null;state.lightbox=false;render();}); break;
     case "open-lightbox":
-      state.detailSide=d.side; lbReset(); lb.justOpened=true; state.lightbox=true; render(); break;
-    case "close-lightbox": state.lightbox=false; render(); break;
+      state.detailSide=d.side; lbReset(); lb.justOpened=true; state.lightbox=true; render(); navPush(); break;
+    case "close-lightbox": navCloseLayer(function(s){return !!s.lightbox;},function(){state.lightbox=false;render();}); break;
     case "lb-side":
-      if(state.detailSide!==d.side){ state.detailSide=d.side; lbReset(); render(); } break;
+      if(state.detailSide!==d.side){ state.detailSide=d.side; lbReset(); render(); navReplace(); } break;
     case "lb-zoom-in": lbZoomAt(lb.scale*1.4,0,0); break;
     case "lb-zoom-out": lbZoomAt(lb.scale/1.4,0,0); break;
     case "lb-reset": lbSet({scale:LB_MIN,x:0,y:0}); break;
     case "modal-backdrop":
-      if(ev.target===t){state.detailId=null;state.lightbox=false;render();}
+      if(ev.target===t){navCloseLayer(function(s){return s.detailId!=null;},function(){state.detailId=null;state.lightbox=false;render();});}
       break;
-    case "detail-side": state.detailSide=d.side; render(); break;
+    case "detail-side": state.detailSide=d.side; render(); navReplace(); break;
     case "open-country": go(state.view,{type:"country",country:d.country,region:d.region}); break;
     case "open-regime": go(state.view,{type:"regime",regime:d.regime,country:d.country,region:d.region,fromCountryPage:d.from==="1"}); break;
     case "open-leaf": go(state.view,JSON.parse(d.leaf)); break;
@@ -2000,17 +2086,18 @@ document.addEventListener("keydown",function(ev){
     return;
   }
   if(state.lightbox){
-    if(ev.key==="Escape"){state.lightbox=false;render();}
+    if(ev.key==="Escape"){navCloseLayer(function(s){return !!s.lightbox;},function(){state.lightbox=false;render();});}
     else if(ev.key==="+"||ev.key==="=") lbZoomAt(lb.scale*1.4,0,0);
     else if(ev.key==="-") lbZoomAt(lb.scale/1.4,0,0);
     else if(ev.key==="0") lbSet({scale:LB_MIN,x:0,y:0});
     return;
   }
   if(ev.key==="Escape"){
-    if(state.detailId!=null){state.detailId=null;render();}
+    if(state.detailId!=null){navCloseLayer(function(s){return s.detailId!=null;},function(){state.detailId=null;state.lightbox=false;render();});}
     else if(state.countryMenuOpen){state.countryMenuOpen=false;render();}
   }
 });
+navInit();
 render();
 })();
 </script>

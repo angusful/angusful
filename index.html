@@ -359,7 +359,7 @@ img.slice{width:100%;width:min(100cqw,calc(100cqh * var(--ar,1.75)));aspect-rati
   button:active{transform:none}
 }
 </style>
-<script>if('serviceWorker' in navigator&&!navigator.serviceWorker.controller){navigator.serviceWorker.register('sw.js').then(function(){if(!sessionStorage.getItem('swr')){sessionStorage.setItem('swr','1');location.reload();}});}</script></head>
+</head>
 <body>
 <main id="app"></main>
 <div id="modal-root"></div>
@@ -379,7 +379,7 @@ var SNAPSHOT_DATE = window.SNAPSHOT_DATE || "";
 function esc(s){return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}
 /* 合併圖左半正面、右半背面；ar 為單面寬高比，object-position 選半邊 */
 function sliceImg(src,side,ar,alt,attrs){
-  return '<img class="slice" src="'+esc(src)+'" alt="'+esc(alt)+'" style="--ar:'+(ar||1.75)
+  return '<img class="slice" data-img="'+esc(src)+'" alt="'+esc(alt)+'" style="--ar:'+(ar||1.75)
     +';object-position:'+(side==="back"?"100%":"0%")+' 50%"'+(attrs||"")+'>';
 }
 var ICONS={
@@ -2012,6 +2012,36 @@ document.addEventListener("keydown",function(ev){
   }
 });
 render();
+})();
+</script>
+<script>
+(function(){
+"use strict";
+var cache={};
+function load(path){
+  if(cache[path]) return cache[path];
+  var txt=path.replace(/\.webp$/,'.txt');
+  cache[path]=fetch(txt).then(function(r){if(!r.ok)throw new Error(r.status);return r.text();}).then(function(b64){
+    var bin=atob(b64.trim());var bytes=new Uint8Array(bin.length);
+    for(var i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+    return URL.createObjectURL(new Blob([bytes],{type:'image/webp'}));
+  });
+  return cache[path];
+}
+function fix(img){
+  var path=img.getAttribute('data-img');
+  if(!path||img.getAttribute('data-loaded'))return;
+  img.setAttribute('data-loaded','1');
+  load(path).then(function(url){img.src=url;}).catch(function(){img.removeAttribute('data-loaded');});
+}
+function scan(root){
+  if(root.querySelectorAll)root.querySelectorAll('img[data-img]').forEach(fix);
+  if(root.tagName==='IMG')fix(root);
+}
+scan(document);
+new MutationObserver(function(muts){
+  muts.forEach(function(m){m.addedNodes.forEach(function(n){if(n.nodeType===1)scan(n);});});
+}).observe(document.documentElement,{childList:true,subtree:true});
 })();
 </script>
 </body>
